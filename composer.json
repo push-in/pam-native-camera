@@ -1,6 +1,10 @@
 {
     "name": "pushinbr/pam-native-camera",
     "description": "Professional zero-copy camera, capture and native frame processors for PAM Native.",
+    "homepage": "https://pamphp.com/packages/native-camera/",
+    "support": {
+        "docs": "https://pamphp.com/packages/native-camera/"
+    },
     "type": "pam-native-plugin",
     "license": "Apache-2.0",
     "require": {
