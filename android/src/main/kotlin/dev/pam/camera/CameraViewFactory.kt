@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.view.MotionEvent
 import android.view.OrientationEventListener
@@ -128,8 +129,7 @@ private class CameraHost(
         override fun onDisplayRemoved(displayId: Int) = Unit
 
         override fun onDisplayChanged(displayId: Int) {
-            val turned = display?.takeIf { it.displayId == displayId }?.let { rotationSource.onDisplay(it.rotation) } == true
-            if (turned) followRotation()
+            if (display?.displayId == displayId) followDisplay()
         }
     }
     private val orientationListener = object : OrientationEventListener(context) {
@@ -154,10 +154,24 @@ private class CameraHost(
         if (orientationListener.canDetectOrientation()) orientationListener.enable()
     }
 
+    // PAM's Activity handles a rotation in place: every view gets the new
+    // configuration, and the view's display already reports the new rotation
+    // then. The display listener stays for a 180-degree turn, which changes no
+    // configuration.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        followDisplay()
+    }
+
     override fun onDetachedFromWindow() {
         orientationListener.disable()
         context.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
         super.onDetachedFromWindow()
+    }
+
+    private fun followDisplay() {
+        val rotation = display?.rotation ?: return
+        if (rotationSource.onDisplay(rotation)) followRotation()
     }
 
     private fun followRotation() {
