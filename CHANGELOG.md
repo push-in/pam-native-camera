@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Android: photos, videos and code scanning follow a rotation that happens while the camera is
+  open. PAM's Activity handles rotation in place, so the CameraX use cases kept the rotation of
+  the moment they were bound: a photo taken after turning the device came out sideways in its
+  EXIF orientation, and code boxes reached PHP in the old frame. The view now updates their
+  target rotation from the display and, for a locked orientation, from the device, only while
+  it is in a window. The capture event's `orientationDegrees` reports the media's real rotation
+  (the clockwise degrees that turn it upright) instead of 0.
+
 ## 0.1.2 - 2026-12-08
 
 - Installs with PAM Native 1.x: `pushinbr/pam-native` accepts `^0.8 || ^0.9 || ^0.10 || ^1.0`,

@@ -33,6 +33,7 @@ dependencies {
     implementation("androidx.camera:camera-video:1.6.1")
     implementation("androidx.camera:camera-view:1.6.1")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.activity:activity:1.10.1")
     androidTestImplementation("androidx.exifinterface:exifinterface:1.4.1")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
