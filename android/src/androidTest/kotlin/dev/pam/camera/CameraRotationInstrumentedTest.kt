@@ -61,7 +61,7 @@ class CameraRotationInstrumentedTest {
             awaitEvent(events, "the camera binds", 2)
 
             val before = takePhoto(factory, camera, activity, events, revision = 1)
-            val beforeDegrees = exifDegrees(before)
+            val beforeDegrees = exifDegrees(before.file)
 
             val orientation = activity.resources.configuration.orientation
             @Suppress("DEPRECATION")
@@ -77,28 +77,39 @@ class CameraRotationInstrumentedTest {
                 activity.resources.configuration.orientation != orientation
             }
             scenario.onActivity { assertSame("the activity is updated in place", activity, it) }
+            awaitTrue("the display turns (rotation $rotation)") { displayRotation(camera) != rotation }
+            // The display listener's callback comes through a binder thread; a user
+            // does not take the next photo within the same frame either.
+            SystemClock.sleep(500)
             instrumentation.waitForIdleSync()
 
             val after = takePhoto(factory, camera, activity, events, revision = 2)
-            val afterDegrees = exifDegrees(after)
+            val afterDegrees = exifDegrees(after.file)
             val turn = Math.floorMod(afterDegrees - beforeDegrees, 360)
+            // orientationDegrees is what the plugin derived from its target rotation at
+            // capture time: it tells a target that never moved from an EXIF that
+            // ignored it.
             assertTrue(
                 "the photo after a quarter turn must be rotated 90 degrees from the first one: " +
-                    "EXIF $beforeDegrees degrees before the rotation, $afterDegrees after " +
+                    "EXIF $beforeDegrees degrees before the rotation, $afterDegrees after; " +
+                    "orientationDegrees ${before.orientationDegrees} before, ${after.orientationDegrees} after; " +
+                    "display rotation $rotation before, ${displayRotation(camera)} after " +
                     "(orientation ${Configuration.ORIENTATION_PORTRAIT}=portrait: $orientation before)",
                 turn == 90 || turn == 270,
             )
         }
     }
 
-    /** Asks for a photo as PHP does (a new photoRevision) and returns the saved file. */
+    private class Photo(val file: File, val orientationDegrees: Long?)
+
+    /** Asks for a photo as PHP does (a new photoRevision) and returns the saved file and its event. */
     private fun takePhoto(
         factory: CameraViewFactory,
         camera: View,
         activity: CameraTestActivity,
         events: MutableList<Map<String, WireValue>>,
         revision: Long,
-    ): File {
+    ): Photo {
         val seen = events.size
         instrumentation.runOnMainSync {
             factory.update(camera, mapOf("photoRevision" to WireValue.Integer(revision)))
@@ -108,7 +119,13 @@ class CameraRotationInstrumentedTest {
         assertNotNull("photo $revision has a path: $saved", path)
         val file = File(activity.filesDir, "pam-files/$path")
         assertTrue("photo $revision exists: $file", file.isFile)
-        return file
+        return Photo(file, (saved["orientationDegrees"] as? WireValue.Integer)?.value)
+    }
+
+    private fun displayRotation(view: View): Int? {
+        var rotation: Int? = null
+        instrumentation.runOnMainSync { rotation = view.display?.rotation }
+        return rotation
     }
 
     private fun exifDegrees(file: File): Int =
