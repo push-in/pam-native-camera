@@ -117,21 +117,24 @@ private class CameraHost(
     private val processorLastFrame = HashMap<String, Long>()
 
     // The Activity handles rotation in place, so the use cases outlive it and
-    // follow the rotation themselves while this view is in a window: the
-    // display's, and the device's for a locked orientation (CaptureRotation).
-    private var targetRotation = Surface.ROTATION_0
+    // follow the rotation themselves while this view is in a window: a turn
+    // of the display, and the device's for a locked orientation
+    // (CaptureRotationSource).
+    private var rotationSource = CaptureRotationSource(Surface.ROTATION_0)
+    private val targetRotation get() = rotationSource.target
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
 
         override fun onDisplayRemoved(displayId: Int) = Unit
 
         override fun onDisplayChanged(displayId: Int) {
-            display?.takeIf { it.displayId == displayId }?.let { followRotation(it.rotation) }
+            val turned = display?.takeIf { it.displayId == displayId }?.let { rotationSource.onDisplay(it.rotation) } == true
+            if (turned) followRotation()
         }
     }
     private val orientationListener = object : OrientationEventListener(context) {
         override fun onOrientationChanged(orientation: Int) {
-            if (orientation != ORIENTATION_UNKNOWN) followRotation(CaptureRotation.fromDeviceDegrees(orientation))
+            if (orientation != ORIENTATION_UNKNOWN && rotationSource.onDevice(orientation)) followRotation()
         }
     }
 
@@ -145,7 +148,8 @@ private class CameraHost(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        display?.let { followRotation(it.rotation) }
+        rotationSource = CaptureRotationSource(display?.rotation ?: Surface.ROTATION_0)
+        followRotation()
         context.getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, handler)
         if (orientationListener.canDetectOrientation()) orientationListener.enable()
     }
@@ -156,11 +160,10 @@ private class CameraHost(
         super.onDetachedFromWindow()
     }
 
-    private fun followRotation(rotation: Int) {
-        targetRotation = rotation
-        photo?.targetRotation = rotation
-        video?.targetRotation = rotation
-        analysis?.targetRotation = rotation
+    private fun followRotation() {
+        photo?.targetRotation = targetRotation
+        video?.targetRotation = targetRotation
+        analysis?.targetRotation = targetRotation
     }
 
     /** Clockwise degrees that turn media captured at `rotation` upright (its EXIF orientation). */
