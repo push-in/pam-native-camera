@@ -1,16 +1,20 @@
 package dev.pam.camera
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -59,6 +63,8 @@ class CameraViewFactory(@Suppress("UNUSED_PARAMETER") context: Context) : Native
     }
 }
 
+// Created by CameraViewFactory only, never inflated from XML.
+@SuppressLint("ViewConstructor")
 private class CameraHost(
     context: Context,
     private val emit: (ByteArray) -> Unit,
@@ -220,6 +226,7 @@ private class CameraHost(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun selector(nextProvider: ProcessCameraProvider): CameraSelector {
         if (deviceId.isNotEmpty()) {
             val selected = nextProvider.availableCameraInfos.firstOrNull {
@@ -302,6 +309,7 @@ private class CameraHost(
         recording?.stop()
     }
 
+    @OptIn(ExperimentalGetImage::class)
     private fun analyze(image: ImageProxy) {
         if (!analyzing.compareAndSet(false, true)) {
             image.close()

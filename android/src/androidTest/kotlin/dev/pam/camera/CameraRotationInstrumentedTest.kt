@@ -1,0 +1,149 @@
+package dev.pam.camera
+
+import android.Manifest
+import android.app.UiAutomation
+import android.content.res.Configuration
+import android.os.SystemClock
+import android.view.Surface
+import android.view.View
+import androidx.exifinterface.media.ExifInterface
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import dev.pam.nativeapp.protocol.WireMap
+import dev.pam.nativeapp.protocol.WireValue
+import org.junit.After
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * PAM's Activity handles a rotation in place (configChanges), so the camera
+ * view, and the CameraX use cases it bound, outlive it. CameraX then expects
+ * the app to update the use cases' targetRotation itself (CameraX
+ * "Orientation and rotation", configChanges overridden): a photo taken after
+ * the rotation must carry the new orientation, not the one of bind time.
+ *
+ * Needs an emulator with an emulated back camera (`-camera-back emulated`).
+ */
+@RunWith(AndroidJUnit4::class)
+class CameraRotationInstrumentedTest {
+    @get:Rule
+    val cameraPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.CAMERA)
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @After
+    fun unfreezeRotation() {
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+    }
+
+    @Test
+    fun aPhotoTakenAfterARotationCarriesTheNewOrientation() {
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        val events = CopyOnWriteArrayList<Map<String, WireValue>>()
+        ActivityScenario.launch(CameraTestActivity::class.java).use { scenario ->
+            lateinit var activity: CameraTestActivity
+            lateinit var camera: View
+            val factory = CameraViewFactory(instrumentation.targetContext)
+            scenario.onActivity {
+                activity = it
+                camera = factory.create(it) { payload -> events.add(WireMap.decode(payload)) }
+                it.setContentView(camera)
+            }
+            awaitEvent(events, "the camera binds", 2)
+
+            val before = takePhoto(factory, camera, activity, events, revision = 1)
+            val beforeDegrees = exifDegrees(before)
+
+            val orientation = activity.resources.configuration.orientation
+            @Suppress("DEPRECATION")
+            val rotation = activity.windowManager.defaultDisplay.rotation
+            instrumentation.uiAutomation.setRotation(
+                if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180) {
+                    UiAutomation.ROTATION_FREEZE_90
+                } else {
+                    UiAutomation.ROTATION_FREEZE_0
+                },
+            )
+            awaitTrue("the rotation reaches the activity (orientation $orientation)") {
+                activity.resources.configuration.orientation != orientation
+            }
+            scenario.onActivity { assertSame("the activity is updated in place", activity, it) }
+            instrumentation.waitForIdleSync()
+
+            val after = takePhoto(factory, camera, activity, events, revision = 2)
+            val afterDegrees = exifDegrees(after)
+            val turn = Math.floorMod(afterDegrees - beforeDegrees, 360)
+            assertTrue(
+                "the photo after a quarter turn must be rotated 90 degrees from the first one: " +
+                    "EXIF $beforeDegrees degrees before the rotation, $afterDegrees after " +
+                    "(orientation ${Configuration.ORIENTATION_PORTRAIT}=portrait: $orientation before)",
+                turn == 90 || turn == 270,
+            )
+        }
+    }
+
+    /** Asks for a photo as PHP does (a new photoRevision) and returns the saved file. */
+    private fun takePhoto(
+        factory: CameraViewFactory,
+        camera: View,
+        activity: CameraTestActivity,
+        events: MutableList<Map<String, WireValue>>,
+        revision: Long,
+    ): File {
+        val seen = events.size
+        instrumentation.runOnMainSync {
+            factory.update(camera, mapOf("photoRevision" to WireValue.Integer(revision)))
+        }
+        val saved = awaitEvent(events, "photo $revision is saved", 4, after = seen)
+        val path = (saved["path"] as? WireValue.Text)?.value
+        assertNotNull("photo $revision has a path: $saved", path)
+        val file = File(activity.filesDir, "pam-files/$path")
+        assertTrue("photo $revision exists: $file", file.isFile)
+        return file
+    }
+
+    private fun exifDegrees(file: File): Int =
+        when (ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            else -> 0
+        }
+
+    /** The first event `code` after index `after`; fails on a camera error event (11). */
+    private fun awaitEvent(
+        events: List<Map<String, WireValue>>,
+        description: String,
+        code: Long,
+        after: Int = 0,
+    ): Map<String, WireValue> {
+        var found: Map<String, WireValue>? = null
+        awaitTrue(description, timeoutMs = 20_000) {
+            val tail = events.drop(after)
+            tail.firstOrNull { (it["event"] as? WireValue.Integer)?.value == 11L }?.let { error ->
+                throw AssertionError("$description: the camera reported $error")
+            }
+            found = tail.firstOrNull { (it["event"] as? WireValue.Integer)?.value == code }
+            found != null
+        }
+        return found!!
+    }
+
+    private fun awaitTrue(description: String, timeoutMs: Long = 10_000, condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < until) {
+            if (condition()) return
+            SystemClock.sleep(50)
+        }
+        throw AssertionError("timed out: $description")
+    }
+}

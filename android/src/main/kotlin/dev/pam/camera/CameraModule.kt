@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -45,6 +47,7 @@ class CameraModule(private val context: Context) : NativeModule {
         completion.success(mapOf("permission" to WireValue.Integer(permission())))
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun devices(completion: ModuleCompletion) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({

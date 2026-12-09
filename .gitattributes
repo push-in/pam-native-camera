@@ -1,0 +1,6 @@
+# The standalone Gradle harness and the instrumented tests stay out of the
+# Composer dist: applications build the module from pam-native.plugin.json.
+/android/build.gradle.kts export-ignore
+/android/settings.gradle.kts export-ignore
+/android/gradle.properties export-ignore
+/android/src/androidTest export-ignore
