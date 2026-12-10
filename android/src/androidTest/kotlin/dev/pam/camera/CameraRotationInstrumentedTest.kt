@@ -3,6 +3,8 @@ package dev.pam.camera
 import android.Manifest
 import android.app.UiAutomation
 import android.content.res.Configuration
+import android.media.MediaMetadataRetriever
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Surface
 import android.view.View
@@ -100,7 +102,102 @@ class CameraRotationInstrumentedTest {
         }
     }
 
+    @Test
+    fun aVideoRecordedAfterARotationCarriesTheNewOrientation() {
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        val events = CopyOnWriteArrayList<Map<String, WireValue>>()
+        ActivityScenario.launch(CameraTestActivity::class.java).use { scenario ->
+            lateinit var activity: CameraTestActivity
+            lateinit var camera: View
+            val factory = CameraViewFactory(instrumentation.targetContext)
+            scenario.onActivity {
+                activity = it
+                camera = factory.create(it) { payload -> events.add(WireMap.decode(payload)) }
+                factory.update(camera, videoProps())
+                it.setContentView(camera)
+            }
+            awaitEvent(events, "the camera binds for video", 2)
+
+            val before = recordVideo(factory, camera, activity, events, revision = 1)
+            val beforeDegrees = videoDegrees(before.file)
+
+            @Suppress("DEPRECATION")
+            val rotation = activity.windowManager.defaultDisplay.rotation
+            instrumentation.uiAutomation.setRotation(
+                if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180) {
+                    UiAutomation.ROTATION_FREEZE_90
+                } else {
+                    UiAutomation.ROTATION_FREEZE_0
+                },
+            )
+            awaitTrue("the display turns (rotation $rotation)") { displayRotation(camera) != rotation }
+            scenario.onActivity { assertSame("the activity is updated in place", activity, it) }
+            SystemClock.sleep(500)
+            instrumentation.waitForIdleSync()
+
+            val after = recordVideo(factory, camera, activity, events, revision = 2)
+            val afterDegrees = videoDegrees(after.file)
+            val turn = Math.floorMod(afterDegrees - beforeDegrees, 360)
+            assertTrue(
+                "the video after a quarter turn must be rotated 90 degrees from the first one: " +
+                    "MP4 rotation $beforeDegrees degrees before the rotation, $afterDegrees after; " +
+                    "orientationDegrees ${before.orientationDegrees} before, ${after.orientationDegrees} after; " +
+                    "display rotation $rotation before, ${displayRotation(camera)} after",
+                turn == 90 || turn == 270,
+            )
+            assertTrue(
+                "orientationDegrees follows the rotation too: ${before.orientationDegrees} before, " +
+                    "${after.orientationDegrees} after",
+                before.orientationDegrees != null && after.orientationDegrees != null &&
+                    Math.floorMod(after.orientationDegrees - before.orientationDegrees, 360L).let { it == 90L || it == 270L },
+            )
+        }
+    }
+
     private class Photo(val file: File, val orientationDegrees: Long?)
+
+    /**
+     * The props of a video camera without audio, as PHP sends them on every update: a
+     * prop left out takes its default, and the default mode (photo) would rebind.
+     */
+    private fun videoProps(record: Long = 0, stop: Long = 0): Map<String, WireValue> = mapOf(
+        "mode" to WireValue.Integer(2),
+        "audio" to WireValue.Flag(false),
+        "recordRevision" to WireValue.Integer(record),
+        "stopRevision" to WireValue.Integer(stop),
+    )
+
+    /** Starts a recording (a new recordRevision), stops it after a second and returns the saved file and its event. */
+    private fun recordVideo(
+        factory: CameraViewFactory,
+        camera: View,
+        activity: CameraTestActivity,
+        events: MutableList<Map<String, WireValue>>,
+        revision: Long,
+    ): Photo {
+        val seen = events.size
+        instrumentation.runOnMainSync { factory.update(camera, videoProps(record = revision, stop = revision - 1)) }
+        awaitEvent(events, "recording $revision starts", 5, after = seen)
+        SystemClock.sleep(1_000)
+        instrumentation.runOnMainSync { factory.update(camera, videoProps(record = revision, stop = revision)) }
+        val saved = awaitEvent(events, "video $revision is saved", 6, after = seen)
+        val path = (saved["path"] as? WireValue.Text)?.value
+        assertNotNull("video $revision has a path: $saved", path)
+        val file = File(activity.filesDir, "pam-files/$path")
+        assertTrue("video $revision exists: $file", file.isFile && file.length() > 0)
+        return Photo(file, (saved["orientationDegrees"] as? WireValue.Integer)?.value)
+    }
+
+    /** The rotation the MP4 asks players to apply (its orientation hint). */
+    private fun videoDegrees(file: File): Int =
+        MediaMetadataRetriever().run {
+            try {
+                setDataSource(file.path)
+                extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            } finally {
+                release()
+            }
+        }
 
     /** Asks for a photo as PHP does (a new photoRevision) and returns the saved file and its event. */
     private fun takePhoto(
@@ -161,6 +258,14 @@ class CameraRotationInstrumentedTest {
             if (condition()) return
             SystemClock.sleep(50)
         }
-        throw AssertionError("timed out: $description")
+        throw AssertionError("timed out: $description\n--- logcat (warnings and errors, last 60 lines) ---\n${recentLog()}")
     }
+
+    /** The CI keeps no logcat, so a timeout carries the device's recent warnings and errors. */
+    private fun recentLog(): String =
+        runCatching {
+            ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("logcat -d -t 60 *:W"),
+            ).bufferedReader().use { it.readText() }
+        }.getOrElse { "unavailable: $it" }
 }
