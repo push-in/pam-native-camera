@@ -1,16 +1,24 @@
 package dev.pam.camera
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
+import android.view.Surface
 import android.view.View
 import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -59,6 +67,8 @@ class CameraViewFactory(@Suppress("UNUSED_PARAMETER") context: Context) : Native
     }
 }
 
+// Created by CameraViewFactory only, never inflated from XML.
+@SuppressLint("ViewConstructor")
 private class CameraHost(
     context: Context,
     private val emit: (ByteArray) -> Unit,
@@ -107,6 +117,27 @@ private class CameraHost(
     private var processors = emptyList<ProcessorConfig>()
     private val processorLastFrame = HashMap<String, Long>()
 
+    // The Activity handles rotation in place, so the use cases outlive it and
+    // follow the rotation themselves while this view is in a window: a turn
+    // of the display, and the device's for a locked orientation
+    // (CaptureRotationSource).
+    private var rotationSource = CaptureRotationSource(Surface.ROTATION_0)
+    private val targetRotation get() = rotationSource.target
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            if (display?.displayId == displayId) followDisplay()
+        }
+    }
+    private val orientationListener = object : OrientationEventListener(context) {
+        override fun onOrientationChanged(orientation: Int) {
+            if (orientation != ORIENTATION_UNKNOWN && rotationSource.onDevice(orientation)) followRotation()
+        }
+    }
+
     init {
         addView(previewView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         post(::bind)
@@ -114,6 +145,44 @@ private class CameraHost(
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
         if (pinchToZoom) scaleGesture.onTouchEvent(event) else false
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        rotationSource = CaptureRotationSource(display?.rotation ?: Surface.ROTATION_0)
+        followRotation()
+        context.getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, handler)
+        if (orientationListener.canDetectOrientation()) orientationListener.enable()
+    }
+
+    // PAM's Activity handles a rotation in place: every view gets the new
+    // configuration, and the view's display already reports the new rotation
+    // then. The display listener stays for a 180-degree turn, which changes no
+    // configuration.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        followDisplay()
+    }
+
+    override fun onDetachedFromWindow() {
+        orientationListener.disable()
+        context.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
+        super.onDetachedFromWindow()
+    }
+
+    private fun followDisplay() {
+        val rotation = display?.rotation ?: return
+        if (rotationSource.onDisplay(rotation)) followRotation()
+    }
+
+    private fun followRotation() {
+        photo?.targetRotation = targetRotation
+        video?.targetRotation = targetRotation
+        analysis?.targetRotation = targetRotation
+    }
+
+    /** Clockwise degrees that turn media captured at `rotation` upright (its EXIF orientation). */
+    private fun captureDegrees(rotation: Int): Long =
+        camera?.cameraInfo?.getSensorRotationDegrees(rotation)?.toLong() ?: 0L
 
     fun update(values: Map<String, WireValue>) {
         val nextActive = values.flag("active", true)
@@ -198,13 +267,18 @@ private class CameraHost(
                 nextProvider.unbindAll()
 
                 val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-                photo = if (mode == 1L || mode == 3L) ImageCapture.Builder().build() else null
+                photo = if (mode == 1L || mode == 3L) {
+                    ImageCapture.Builder().setTargetRotation(targetRotation).build()
+                } else null
                 video = if (mode == 2L || mode == 3L) {
                     val selector = QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD))
-                    VideoCapture.withOutput(Recorder.Builder().setQualitySelector(selector).build())
+                    VideoCapture.Builder(Recorder.Builder().setQualitySelector(selector).build())
+                        .setTargetRotation(targetRotation)
+                        .build()
                 } else null
                 analysis = if (codeTypes.isNotEmpty() || processors.isNotEmpty()) {
                     ImageAnalysis.Builder()
+                        .setTargetRotation(targetRotation)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                         .also { it.setAnalyzer(analysisExecutor, ::analyze) }
@@ -220,6 +294,7 @@ private class CameraHost(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun selector(nextProvider: ProcessCameraProvider): CameraSelector {
         if (deviceId.isNotEmpty()) {
             val selected = nextProvider.availableCameraInfos.firstOrNull {
@@ -258,12 +333,13 @@ private class CameraHost(
             return
         }
         val output = captureFile("jpg")
+        val degrees = captureDegrees(targetRotation)
         capture.takePicture(
             ImageCapture.OutputFileOptions.Builder(output).build(),
             captureExecutor,
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    sendCapture(4, output, "image/jpeg", 0)
+                    sendCapture(4, output, "image/jpeg", 0, degrees)
                 }
 
                 override fun onError(error: ImageCaptureException) {
@@ -285,13 +361,14 @@ private class CameraHost(
             pending = pending.withAudioEnabled()
         }
         recordingStartedAt = System.currentTimeMillis()
+        val degrees = captureDegrees(targetRotation)
         recording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> send(5)
                 is VideoRecordEvent.Finalize -> {
                     recording = null
                     if (event.hasError()) failure(6, event.cause?.message ?: "Recording failed")
-                    else sendCapture(6, file, "video/mp4", System.currentTimeMillis() - recordingStartedAt)
+                    else sendCapture(6, file, "video/mp4", System.currentTimeMillis() - recordingStartedAt, degrees)
                 }
             }
         }
@@ -302,6 +379,7 @@ private class CameraHost(
         recording?.stop()
     }
 
+    @OptIn(ExperimentalGetImage::class)
     private fun analyze(image: ImageProxy) {
         if (!analyzing.compareAndSet(false, true)) {
             image.close()
@@ -384,8 +462,8 @@ private class CameraHost(
         return File(directory, "pam-camera-${System.currentTimeMillis()}.$extension")
     }
 
-    private fun sendCapture(event: Long, file: File, mime: String, duration: Long) {
-        send(event, path = "camera/${file.name}", mimeType = mime, durationMillis = duration)
+    private fun sendCapture(event: Long, file: File, mime: String, duration: Long, degrees: Long) {
+        send(event, path = "camera/${file.name}", mimeType = mime, durationMillis = duration, orientationDegrees = degrees)
     }
 
     private fun failure(code: Long, message: String) {
@@ -397,6 +475,7 @@ private class CameraHost(
         path: String = "",
         mimeType: String = "",
         durationMillis: Long = 0,
+        orientationDegrees: Long = 0,
         errorCode: Long = 0,
         message: String = "",
         processor: String = "",
@@ -412,7 +491,7 @@ private class CameraHost(
                     "width" to WireValue.Integer(0),
                     "height" to WireValue.Integer(0),
                     "durationMillis" to WireValue.Integer(durationMillis),
-                    "orientationDegrees" to WireValue.Integer(0),
+                    "orientationDegrees" to WireValue.Integer(orientationDegrees),
                     "mirrored" to WireValue.Flag(facing == 2L && mirrorFront),
                     "errorCode" to WireValue.Integer(errorCode),
                     "message" to WireValue.Text(message),

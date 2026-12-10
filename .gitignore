@@ -4,3 +4,7 @@
 /.phpstan.cache/
 /.idea/
 /.DS_Store
+/android/build/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
