@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 - 2026-12-10
 
 - Android: photos, videos and code scanning follow a rotation that happens while the camera is
   open. PAM's Activity handles rotation in place, so the CameraX use cases kept the rotation of
