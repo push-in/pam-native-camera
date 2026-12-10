@@ -175,9 +175,7 @@ private class CameraHost(
     }
 
     private fun followRotation() {
-        photo?.targetRotation = targetRotation
-        video?.targetRotation = targetRotation
-        analysis?.targetRotation = targetRotation
+        // QA mutant M1 (#292): the use cases keep the rotation they were built with
     }
 
     /** Clockwise degrees that turn media captured at `rotation` upright (its EXIF orientation). */
