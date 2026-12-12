@@ -13,7 +13,7 @@
     },
     "require-dev": {
         "phpstan/phpstan": "^2.1",
-        "pushinbr/pam-native-plugin-kit": "^0.2.0"
+        "pushinbr/pam-native-plugin-kit": "^0.6"
     },
     "autoload": {
         "psr-4": {
