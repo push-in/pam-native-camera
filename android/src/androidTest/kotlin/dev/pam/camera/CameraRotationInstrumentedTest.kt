@@ -7,6 +7,7 @@ import android.hardware.display.DisplayManager
 import android.media.MediaMetadataRetriever
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.Surface
@@ -154,25 +155,33 @@ class CameraRotationInstrumentedTest {
     private class Photo(val file: File, val orientationDegrees: Long?)
 
     /**
-     * `setRotation` returns before the display turns, and the emulator's display
-     * can still be in landscape from an earlier test. The camera view takes the
-     * display's rotation when it attaches and then the accelerometer's (portrait,
-     * as `setRotation` leaves it), so a view attached in landscape starts at
-     * ROTATION_0 too, and the quarter turn below would not move it. Both tests
-     * start from a portrait display, or fail as a precondition.
+     * `setRotation` returns before the display turns, and before the window
+     * manager has applied it: the previous test's ROTATION_UNFREEZE (auto-rotate
+     * on) can still land after this freeze and turn the display to landscape a
+     * few hundred milliseconds later (seen in CI). The camera view takes the
+     * display's rotation when it attaches and then the accelerometer's
+     * (portrait, as `setRotation` leaves it), so a view attached in landscape
+     * starts at ROTATION_0 too, and the quarter turn below would not move it.
+     * Both tests start from a display that stays at ROTATION_0 with
+     * auto-rotate off, freezing again if it moves, or fail as a precondition.
      */
     private fun freezePortrait() {
         instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
         val displays = instrumentation.targetContext.getSystemService(DisplayManager::class.java)
-        precondition("the display reaches ROTATION_0 after ROTATION_FREEZE_0") {
-            displays.getDisplay(Display.DEFAULT_DISPLAY)?.rotation == Surface.ROTATION_0
+        val resolver = instrumentation.targetContext.contentResolver
+        var state = ""
+        awaitSteady({ "the display stays at ROTATION_0 with auto-rotate off ($state)" }) {
+            val rotation = displays.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+            val autoRotate = Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, -1)
+            state = "display rotation $rotation, auto-rotate $autoRotate"
+            rotation == Surface.ROTATION_0 && autoRotate == 0
         }
     }
 
-    /** The activity has the portrait configuration and a ROTATION_0 display before the camera view attaches. */
+    /** The activity keeps the portrait configuration and a ROTATION_0 display before the camera view attaches. */
     private fun awaitPortrait(scenario: ActivityScenario<CameraTestActivity>) {
         var state = ""
-        precondition({ "the activity starts in portrait at ROTATION_0 ($state)" }) {
+        awaitSteady({ "the activity stays in portrait at ROTATION_0 ($state)" }) {
             var portrait = false
             scenario.onActivity {
                 val orientation = it.resources.configuration.orientation
@@ -185,11 +194,32 @@ class CameraRotationInstrumentedTest {
         }
     }
 
-    private fun precondition(description: String, condition: () -> Boolean) = precondition({ description }, condition)
+    /**
+     * Waits until `condition` has held for [STEADY_MS] in a row, freezing the
+     * rotation at 0 again (at most once per [STEADY_MS]) while it does not;
+     * fails as an unmet precondition.
+     */
+    private fun awaitSteady(description: () -> String, condition: () -> Boolean) {
+        var since: Long? = null
+        var frozenAt = SystemClock.uptimeMillis()
+        precondition(description) {
+            val now = SystemClock.uptimeMillis()
+            if (condition()) {
+                if (since == null) since = now
+            } else {
+                since = null
+                if (now - frozenAt >= STEADY_MS) {
+                    instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+                    frozenAt = now
+                }
+            }
+            since?.let { now - it >= STEADY_MS } ?: false
+        }
+    }
 
     private fun precondition(description: () -> String, condition: () -> Boolean) {
         try {
-            awaitTrue("", condition = condition)
+            awaitTrue("", timeoutMs = 15_000, condition = condition)
         } catch (timeout: AssertionError) {
             throw AssertionError("precondition not met, the test did not run: ${description()}\n${timeout.message}")
         }
@@ -342,6 +372,9 @@ class CameraRotationInstrumentedTest {
          * was not enough, with no camera error in logcat.
          */
         const val FIRST_BIND_TIMEOUT_MS = 45_000L
+
+        /** How long the rotation must hold before a test starts. */
+        const val STEADY_MS = 1_000L
 
         val CAMERA_LOG = Regex("Camera|camera|PamCameraTest")
         val WARNING_LOG = Regex(" [WEF] ")
