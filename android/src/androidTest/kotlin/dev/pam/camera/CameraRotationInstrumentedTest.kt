@@ -3,9 +3,12 @@ package dev.pam.camera
 import android.Manifest
 import android.app.UiAutomation
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.media.MediaMetadataRetriever
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
+import android.view.Display
 import android.view.Surface
 import android.view.View
 import androidx.exifinterface.media.ExifInterface
@@ -49,32 +52,26 @@ class CameraRotationInstrumentedTest {
 
     @Test
     fun aPhotoTakenAfterARotationCarriesTheNewOrientation() {
-        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        freezePortrait()
         val events = CopyOnWriteArrayList<Map<String, WireValue>>()
         ActivityScenario.launch(CameraTestActivity::class.java).use { scenario ->
             lateinit var activity: CameraTestActivity
             lateinit var camera: View
             val factory = CameraViewFactory(instrumentation.targetContext)
+            scenario.onActivity { activity = it }
+            awaitPortrait(scenario)
             scenario.onActivity {
-                activity = it
                 camera = factory.create(it) { payload -> events.add(WireMap.decode(payload)) }
                 it.setContentView(camera)
             }
-            awaitEvent(events, "the camera binds", 2)
+            awaitEvent(events, "the camera binds", 2, timeoutMs = FIRST_BIND_TIMEOUT_MS)
 
             val before = takePhoto(factory, camera, activity, events, revision = 1)
             val beforeDegrees = exifDegrees(before.file)
 
             val orientation = activity.resources.configuration.orientation
-            @Suppress("DEPRECATION")
-            val rotation = activity.windowManager.defaultDisplay.rotation
-            instrumentation.uiAutomation.setRotation(
-                if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180) {
-                    UiAutomation.ROTATION_FREEZE_90
-                } else {
-                    UiAutomation.ROTATION_FREEZE_0
-                },
-            )
+            val rotation = Surface.ROTATION_0
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
             awaitTrue("the rotation reaches the activity (orientation $orientation)") {
                 activity.resources.configuration.orientation != orientation
             }
@@ -104,32 +101,26 @@ class CameraRotationInstrumentedTest {
 
     @Test
     fun aVideoRecordedAfterARotationCarriesTheNewOrientation() {
-        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        freezePortrait()
         val events = CopyOnWriteArrayList<Map<String, WireValue>>()
         ActivityScenario.launch(CameraTestActivity::class.java).use { scenario ->
             lateinit var activity: CameraTestActivity
             lateinit var camera: View
             val factory = CameraViewFactory(instrumentation.targetContext)
+            scenario.onActivity { activity = it }
+            awaitPortrait(scenario)
             scenario.onActivity {
-                activity = it
                 camera = factory.create(it) { payload -> events.add(WireMap.decode(payload)) }
                 factory.update(camera, videoProps())
                 it.setContentView(camera)
             }
-            awaitEvent(events, "the camera binds for video", 2)
+            awaitEvent(events, "the camera binds for video", 2, timeoutMs = FIRST_BIND_TIMEOUT_MS)
 
             val before = recordVideo(factory, camera, activity, events, revision = 1)
             val beforeDegrees = videoDegrees(before.file)
 
-            @Suppress("DEPRECATION")
-            val rotation = activity.windowManager.defaultDisplay.rotation
-            instrumentation.uiAutomation.setRotation(
-                if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180) {
-                    UiAutomation.ROTATION_FREEZE_90
-                } else {
-                    UiAutomation.ROTATION_FREEZE_0
-                },
-            )
+            val rotation = Surface.ROTATION_0
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
             awaitTrue("the display turns (rotation $rotation)") { displayRotation(camera) != rotation }
             scenario.onActivity { assertSame("the activity is updated in place", activity, it) }
             SystemClock.sleep(500)
@@ -155,6 +146,48 @@ class CameraRotationInstrumentedTest {
     }
 
     private class Photo(val file: File, val orientationDegrees: Long?)
+
+    /**
+     * `setRotation` returns before the display turns, and the emulator's display
+     * can still be in landscape from an earlier test. The camera view takes the
+     * display's rotation when it attaches and then the accelerometer's (portrait,
+     * as `setRotation` leaves it), so a view attached in landscape starts at
+     * ROTATION_0 too, and the quarter turn below would not move it. Both tests
+     * start from a portrait display, or fail as a precondition.
+     */
+    private fun freezePortrait() {
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        val displays = instrumentation.targetContext.getSystemService(DisplayManager::class.java)
+        precondition("the display reaches ROTATION_0 after ROTATION_FREEZE_0") {
+            displays.getDisplay(Display.DEFAULT_DISPLAY)?.rotation == Surface.ROTATION_0
+        }
+    }
+
+    /** The activity has the portrait configuration and a ROTATION_0 display before the camera view attaches. */
+    private fun awaitPortrait(scenario: ActivityScenario<CameraTestActivity>) {
+        var state = ""
+        precondition({ "the activity starts in portrait at ROTATION_0 ($state)" }) {
+            var portrait = false
+            scenario.onActivity {
+                val orientation = it.resources.configuration.orientation
+                @Suppress("DEPRECATION")
+                val rotation = it.windowManager.defaultDisplay.rotation
+                state = "orientation $orientation (${Configuration.ORIENTATION_PORTRAIT}=portrait), display rotation $rotation"
+                portrait = orientation == Configuration.ORIENTATION_PORTRAIT && rotation == Surface.ROTATION_0
+            }
+            portrait
+        }
+    }
+
+    private fun precondition(description: String, condition: () -> Boolean) = precondition({ description }, condition)
+
+    private fun precondition(description: () -> String, condition: () -> Boolean) {
+        try {
+            awaitTrue("", condition = condition)
+        } catch (timeout: AssertionError) {
+            throw AssertionError("precondition not met, the test did not run: ${description()}\n${timeout.message}")
+        }
+    }
 
     /**
      * The props of a video camera without audio, as PHP sends them on every update: a
@@ -239,9 +272,10 @@ class CameraRotationInstrumentedTest {
         description: String,
         code: Long,
         after: Int = 0,
+        timeoutMs: Long = EVENT_TIMEOUT_MS,
     ): Map<String, WireValue> {
         var found: Map<String, WireValue>? = null
-        awaitTrue(description, timeoutMs = 20_000) {
+        awaitTrue(description, timeoutMs) {
             val tail = events.drop(after)
             tail.firstOrNull { (it["event"] as? WireValue.Integer)?.value == 11L }?.let { error ->
                 throw AssertionError("$description: the camera reported $error")
@@ -252,20 +286,50 @@ class CameraRotationInstrumentedTest {
         return found!!
     }
 
+    /** Waits for `condition`; the time it took goes to logcat (tag PamCameraTest), and into the message on a timeout. */
     private fun awaitTrue(description: String, timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val until = SystemClock.uptimeMillis() + timeoutMs
-        while (SystemClock.uptimeMillis() < until) {
-            if (condition()) return
+        val start = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - start < timeoutMs) {
+            if (condition()) {
+                if (description.isNotEmpty()) Log.i(TAG, "$description: ${SystemClock.uptimeMillis() - start} ms")
+                return
+            }
             SystemClock.sleep(50)
         }
-        throw AssertionError("timed out: $description\n--- logcat (warnings and errors, last 60 lines) ---\n${recentLog()}")
+        throw AssertionError("timed out after $timeoutMs ms: $description\n${recentLog()}")
     }
 
-    /** The CI keeps no logcat, so a timeout carries the device's recent warnings and errors. */
+    /**
+     * The CI keeps no logcat, so a timeout carries the device's recent camera lines
+     * and its last warnings and errors (on a freshly booted emulator the latter
+     * are mostly Play services).
+     */
     private fun recentLog(): String =
         runCatching {
-            ParcelFileDescriptor.AutoCloseInputStream(
-                instrumentation.uiAutomation.executeShellCommand("logcat -d -t 60 *:W"),
-            ).bufferedReader().use { it.readText() }
-        }.getOrElse { "unavailable: $it" }
+            val lines = ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("logcat -d -t 2000"),
+            ).bufferedReader().use { it.readLines() }
+            val camera = lines.filter { CAMERA_LOG.containsMatchIn(it) }.takeLast(40)
+            val warnings = lines.filter { WARNING_LOG.containsMatchIn(it) }.takeLast(20)
+            "--- logcat, camera lines (last 40) ---\n${camera.joinToString("\n")}\n" +
+                "--- logcat, warnings and errors (last 20) ---\n${warnings.joinToString("\n")}"
+        }.getOrElse { "logcat unavailable: $it" }
+
+    private companion object {
+        const val TAG = "PamCameraTest"
+
+        /** Most waits: a photo, a recording, a turn of the display. */
+        const val EVENT_TIMEOUT_MS = 20_000L
+
+        /**
+         * The first bind of a test opens the emulated camera, which on a CI emulator
+         * that has just booted competes with Play services' start-up: in run
+         * 50677425453 (20 Dec 2026, the video test first, ~60 s after boot) 20 s
+         * was not enough, with no camera error in logcat.
+         */
+        const val FIRST_BIND_TIMEOUT_MS = 45_000L
+
+        val CAMERA_LOG = Regex("Camera|camera|PamCameraTest")
+        val WARNING_LOG = Regex(" [WEF] ")
+    }
 }
