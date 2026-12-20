@@ -26,12 +26,12 @@ android {
 // The same dependencies as pam-native.plugin.json, which applications get.
 dependencies {
     api(project(":plugin-api"))
-    implementation("androidx.camera:camera-camera2:1.6.1")
-    implementation("androidx.camera:camera-core:1.6.1")
-    implementation("androidx.camera:camera-lifecycle:1.6.1")
-    implementation("androidx.camera:camera-mlkit-vision:1.6.1")
-    implementation("androidx.camera:camera-video:1.6.1")
-    implementation("androidx.camera:camera-view:1.6.1")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-core:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-mlkit-vision:1.7.0")
+    implementation("androidx.camera:camera-video:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.activity:activity:1.10.1")

@@ -68,7 +68,7 @@ Frame processors are declared in PHP but execute in native code or Rust. Camera 
 
 | Platform | Support | Notes |
 | --- | --- | --- |
-| Android | API 26+ | CameraX 1.6.1, ML Kit barcode scanning |
+| Android | API 26+ | CameraX 1.7.0, ML Kit barcode scanning |
 | iOS | 15.0+ | AVFoundation, Vision, Metal |
 | PAM Native | 0.8.0 to < 2.0.0 | From `pam-native.plugin.json`; PHP 8.5+ |
 

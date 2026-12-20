@@ -13,8 +13,7 @@ import android.view.Surface
 import android.view.View
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
@@ -294,11 +293,10 @@ private class CameraHost(
         }, ContextCompat.getMainExecutor(context))
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
     private fun selector(nextProvider: ProcessCameraProvider): CameraSelector {
         if (deviceId.isNotEmpty()) {
             val selected = nextProvider.availableCameraInfos.firstOrNull {
-                runCatching { Camera2CameraInfo.from(it).cameraId == deviceId }.getOrDefault(false)
+                runCatching { Camera2Interop.getCameraId(it) == deviceId }.getOrDefault(false)
             } ?: error("Camera device is unavailable: $deviceId")
             return CameraSelector.Builder().addCameraFilter { infos -> infos.filter { it === selected } }.build()
         }

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Android: CameraX 1.6.1 → 1.7.0 (all six `androidx.camera` artifacts), together with
+  `pushinbr/pam-native-media` and `pushinbr/pam-native-scanner`, so an app that installs more than
+  one of them runs the CameraX version each was tested with. Camera ids are read with the stable
+  `Camera2Interop.getCameraId()` instead of `Camera2CameraInfo`, which 1.7.0 deprecates; the ids
+  are the same Camera2 ids as before. CameraX 1.7.0 needs `compileSdk` 36, which PAM Native
+  already uses.
+
 ## 0.1.3 - 2026-12-10
 
 - Android: photos, videos and code scanning follow a rotation that happens while the camera is
