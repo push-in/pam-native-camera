@@ -19,6 +19,7 @@ import androidx.test.rule.GrantPermissionRule
 import dev.pam.nativeapp.protocol.WireMap
 import dev.pam.nativeapp.protocol.WireValue
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -43,6 +44,11 @@ class CameraRotationInstrumentedTest {
     val cameraPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.CAMERA)
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Before
+    fun clearHistory() {
+        CameraTestActivity.history.clear()
+    }
 
     @After
     fun unfreezeRotation() {
@@ -75,7 +81,7 @@ class CameraRotationInstrumentedTest {
             awaitTrue("the rotation reaches the activity (orientation $orientation)") {
                 activity.resources.configuration.orientation != orientation
             }
-            scenario.onActivity { assertSame("the activity is updated in place", activity, it) }
+            scenario.onActivity { assertSame("the activity is updated in place\n${activityHistory()}", activity, it) }
             awaitTrue("the display turns (rotation $rotation)") { displayRotation(camera) != rotation }
             // The display listener's callback comes through a binder thread; a user
             // does not take the next photo within the same frame either.
@@ -93,7 +99,7 @@ class CameraRotationInstrumentedTest {
                     "EXIF $beforeDegrees degrees before the rotation, $afterDegrees after; " +
                     "orientationDegrees ${before.orientationDegrees} before, ${after.orientationDegrees} after; " +
                     "display rotation $rotation before, ${displayRotation(camera)} after " +
-                    "(orientation ${Configuration.ORIENTATION_PORTRAIT}=portrait: $orientation before)",
+                    "(orientation ${Configuration.ORIENTATION_PORTRAIT}=portrait: $orientation before)\n${activityHistory()}",
                 turn == 90 || turn == 270,
             )
         }
@@ -122,7 +128,7 @@ class CameraRotationInstrumentedTest {
             val rotation = Surface.ROTATION_0
             instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
             awaitTrue("the display turns (rotation $rotation)") { displayRotation(camera) != rotation }
-            scenario.onActivity { assertSame("the activity is updated in place", activity, it) }
+            scenario.onActivity { assertSame("the activity is updated in place\n${activityHistory()}", activity, it) }
             SystemClock.sleep(500)
             instrumentation.waitForIdleSync()
 
@@ -133,7 +139,7 @@ class CameraRotationInstrumentedTest {
                 "the video after a quarter turn must be rotated 90 degrees from the first one: " +
                     "MP4 rotation $beforeDegrees degrees before the rotation, $afterDegrees after; " +
                     "orientationDegrees ${before.orientationDegrees} before, ${after.orientationDegrees} after; " +
-                    "display rotation $rotation before, ${displayRotation(camera)} after",
+                    "display rotation $rotation before, ${displayRotation(camera)} after\n${activityHistory()}",
                 turn == 90 || turn == 270,
             )
             assertTrue(
@@ -296,7 +302,15 @@ class CameraRotationInstrumentedTest {
             }
             SystemClock.sleep(50)
         }
-        throw AssertionError("timed out after $timeoutMs ms: $description\n${recentLog()}")
+        throw AssertionError("timed out after $timeoutMs ms: $description\n${activityHistory()}\n${recentLog()}")
+    }
+
+    /** The test activities' lifecycle and configurations, and the display's rotation now. */
+    private fun activityHistory(): String {
+        val displays = instrumentation.targetContext.getSystemService(DisplayManager::class.java)
+        return "--- activity history (uptime ms, instance, event) ---\n" +
+            CameraTestActivity.history.joinToString("\n") +
+            "\nnow ${SystemClock.uptimeMillis()}: DisplayManager rotation ${displays.getDisplay(Display.DEFAULT_DISPLAY)?.rotation}"
     }
 
     /**
