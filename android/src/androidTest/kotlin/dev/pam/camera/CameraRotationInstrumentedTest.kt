@@ -2,6 +2,7 @@ package dev.pam.camera
 
 import android.Manifest
 import android.app.UiAutomation
+import android.content.Context
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.media.MediaMetadataRetriever
@@ -12,6 +13,7 @@ import android.util.Log
 import android.view.Display
 import android.view.Surface
 import android.view.View
+import android.widget.FrameLayout
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -103,6 +105,74 @@ class CameraRotationInstrumentedTest {
                     "(orientation ${Configuration.ORIENTATION_PORTRAIT}=portrait: $orientation before)\n${activityHistory()}",
                 turn == 90 || turn == 270,
             )
+        }
+    }
+
+    /**
+     * Portrait to upside-down portrait changes no public field of the
+     * configuration (the size and orientation stay), so the activity gets no
+     * onConfigurationChanged. Its window configuration does change (the display
+     * rotation), and the views still get onConfigurationChanged for that
+     * (ViewRootImpl compares the whole configuration). push-in/pam-team#410.
+     */
+    @Test
+    fun aPhotoTakenAfterAHalfTurnCarriesTheNewOrientation() {
+        freezePortrait()
+        val events = CopyOnWriteArrayList<Map<String, WireValue>>()
+        val viewHistory = CopyOnWriteArrayList<String>()
+        ActivityScenario.launch(CameraTestActivity::class.java).use { scenario ->
+            lateinit var activity: CameraTestActivity
+            lateinit var camera: View
+            val factory = CameraViewFactory(instrumentation.targetContext)
+            scenario.onActivity { activity = it }
+            awaitPortrait(scenario)
+            scenario.onActivity {
+                camera = factory.create(it) { payload -> events.add(WireMap.decode(payload)) }
+                it.setContentView(
+                    FrameLayout(it).apply {
+                        addView(camera)
+                        addView(ConfigurationProbe(it, viewHistory), 0, 0)
+                    },
+                )
+            }
+            awaitEvent(events, "the camera binds", 2, timeoutMs = FIRST_BIND_TIMEOUT_MS)
+
+            val before = takePhoto(factory, camera, activity, events, revision = 1)
+            val beforeDegrees = exifDegrees(before.file)
+
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_180)
+            awaitTrue("the display turns upside down") { displayRotation(camera) == Surface.ROTATION_180 }
+            scenario.onActivity { assertSame("the activity is updated in place\n${activityHistory()}", activity, it) }
+            SystemClock.sleep(500)
+            instrumentation.waitForIdleSync()
+
+            val after = takePhoto(factory, camera, activity, events, revision = 2)
+            val afterDegrees = exifDegrees(after.file)
+            val diagnosis = "EXIF $beforeDegrees degrees before the turn, $afterDegrees after; " +
+                "orientationDegrees ${before.orientationDegrees} before, ${after.orientationDegrees} after; " +
+                "display rotation ${displayRotation(camera)} after\n" +
+                "--- view onConfigurationChanged (uptime ms, display rotation) ---\n" +
+                viewHistory.joinToString("\n") + "\n${activityHistory()}"
+            assertTrue(
+                "the photo after a half turn must be rotated 180 degrees from the first one: $diagnosis",
+                Math.floorMod(afterDegrees - beforeDegrees, 360) == 180,
+            )
+            assertTrue(
+                "orientationDegrees follows the half turn too: $diagnosis",
+                before.orientationDegrees != null && after.orientationDegrees != null &&
+                    Math.floorMod(after.orientationDegrees - before.orientationDegrees, 360L) == 180L,
+            )
+        }
+    }
+
+    /** Records each onConfigurationChanged a view gets, with its display's rotation then. */
+    private class ConfigurationProbe(
+        context: Context,
+        private val history: MutableList<String>,
+    ) : View(context) {
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            super.onConfigurationChanged(newConfig)
+            history.add("${SystemClock.uptimeMillis()} rotation ${display?.rotation}, orientation ${newConfig.orientation}")
         }
     }
 
