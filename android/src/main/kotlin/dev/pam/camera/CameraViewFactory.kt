@@ -154,9 +154,13 @@ private class CameraHost(
     }
 
     // PAM's Activity handles a rotation in place: every view gets the new
-    // configuration, and the view's display already reports the new rotation
-    // then. The display listener stays for a 180-degree turn, which changes no
-    // configuration.
+    // configuration, and the view's display reports the new rotation then,
+    // since it reads the Activity's configuration. The display listener runs
+    // before that, with the old rotation, on Android 13 and later. A
+    // 180-degree turn changes only the window configuration: the Activity gets
+    // no onConfigurationChanged, but its views do (ViewRootImpl compares the
+    // whole configuration), so it moves the target here too
+    // (push-in/pam-team#410, CameraRotationInstrumentedTest).
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         followDisplay()
