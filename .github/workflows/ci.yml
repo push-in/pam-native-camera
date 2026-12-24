@@ -38,10 +38,15 @@ jobs:
   android:
     # The module compiles, lints and runs its instrumented tests against the
     # pushinbr/pam-native release that `composer update` resolves, as in
-    # pam-native-webrtc. The emulator has an emulated back camera.
-    name: Android compile, lint and rotation contract (API 34)
+    # pam-native-webrtc. The emulator has an emulated back and front camera;
+    # API 36 checks the camera ids of both facings on Android 16.
+    name: Android compile, lint and rotation contract (API ${{ matrix.api }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 36]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -131,17 +136,17 @@ jobs:
       - name: Run the instrumented tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back emulated
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back emulated -camera-front emulated
           script: .pam-native-core/android/gradlew -p android --no-daemon --console=plain -PpamNativeAndroid="$GITHUB_WORKSPACE/.pam-native-core/android" connectedDebugAndroidTest
       - name: Keep the lint and test reports
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: android-reports
+          name: android-reports-api-${{ matrix.api }}
           path: android/build/reports/
           if-no-files-found: ignore
           retention-days: 14
