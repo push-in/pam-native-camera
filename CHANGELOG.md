@@ -11,6 +11,14 @@
   are the same Camera2 ids as before. CameraX 1.7.0 needs `compileSdk` 36, which PAM Native
   already uses.
 
+### Tests
+
+- Android: an emulator contract for a 180-degree turn of the display (portrait to upside-down
+  portrait) while the camera is open: the next photo comes out rotated 180 degrees. Such a turn
+  changes only the window configuration, so the Activity gets no `onConfigurationChanged`, but
+  its views do, and the camera view already moved its target rotation there since 0.1.3. The
+  source comment that said otherwise is corrected. No behaviour change.
+
 ## 0.1.3 - 2026-12-10
 
 - Android: photos, videos and code scanning follow a rotation that happens while the camera is
