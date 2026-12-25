@@ -4,9 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
-import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -47,14 +45,13 @@ class CameraModule(private val context: Context) : NativeModule {
         completion.success(mapOf("permission" to WireValue.Integer(permission())))
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
     private fun devices(completion: ModuleCompletion) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             runCatching {
                 val rows = JSONArray()
                 future.get().availableCameraInfos.take(MAX_DEVICES).forEach { info ->
-                    val camera2 = Camera2CameraInfo.from(info)
+                    val cameraId = Camera2Interop.getCameraId(info)
                     val facing = when (info.lensFacing) {
                         0 -> 2
                         1 -> 1
@@ -62,8 +59,8 @@ class CameraModule(private val context: Context) : NativeModule {
                     }
                     rows.put(
                         JSONObject()
-                            .put("id", camera2.cameraId)
-                            .put("name", "Camera ${camera2.cameraId}")
+                            .put("id", cameraId)
+                            .put("name", "Camera $cameraId")
                             .put("facing", facing)
                             .put("hasFlash", info.hasFlashUnit())
                             .put("hasTorch", info.hasFlashUnit())
