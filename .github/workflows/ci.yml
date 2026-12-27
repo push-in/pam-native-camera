@@ -38,8 +38,13 @@ jobs:
         run: |
           jq empty pam-native.plugin.json pam-native.idl.json
           vendor/bin/pam-native-plugin validate pam-native.plugin.json
+      # Conformance check 8 runs pushinbr/pam-native's MobileRuntimeAudit, which
+      # ships from 1.17.0; the lowest allowed core (0.8.x) predates it.
+      - name: Plugin Kit conformance
+        if: matrix.dependencies == 'highest'
+        run: |
           vendor/bin/pam-native-plugin conformance . --json > conformance.json
-          jq -e '.resultCode == 1' conformance.json
+          jq -e '.resultCode == 1' conformance.json || { jq . conformance.json; exit 1; }
 
   android:
     # The module compiles, lints and runs its instrumented tests against the
