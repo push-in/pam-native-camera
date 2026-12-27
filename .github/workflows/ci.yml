@@ -12,6 +12,10 @@ permissions:
 jobs:
   contracts:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        dependencies: [highest, lowest]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -23,11 +27,13 @@ jobs:
       - name: Validate dependency graph
         run: composer validate --strict --no-check-lock
       - name: Install dependencies
-        run: composer update --prefer-dist --no-interaction --no-progress
+        run: composer update --prefer-dist --no-interaction --no-progress ${{ matrix.dependencies == 'lowest' && '--prefer-lowest' || '' }}
       - name: Test PHP contracts
         run: |
           php -d auto_prepend_file=vendor/autoload.php tests/run.php
-          vendor/bin/phpstan analyse --no-progress
+      - name: PHPStan
+        if: matrix.dependencies == 'highest'
+        run: vendor/bin/phpstan analyse --no-progress
       - name: Validate manifests
         run: |
           jq empty pam-native.plugin.json pam-native.idl.json
