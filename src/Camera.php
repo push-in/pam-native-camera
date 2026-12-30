@@ -35,7 +35,7 @@ final class Camera
     public function permission(Closure $complete): int
     {
         return NativeModules::call(self::MODULE, 'permission', [], static function (NativeModuleResult $result) use ($complete): void {
-            $complete(CameraPermission::tryFrom((int) ($result->values()['permission'] ?? 1)) ?? CameraPermission::NotDetermined);
+            $complete(self::permissionFrom($result, CameraPermission::NotDetermined));
         });
     }
 
@@ -43,8 +43,21 @@ final class Camera
     public function requestPermission(Closure $complete, bool $microphone = false): int
     {
         return NativeModules::call(self::MODULE, 'requestPermission', ['microphone' => $microphone], static function (NativeModuleResult $result) use ($complete): void {
-            $complete(CameraPermission::tryFrom((int) ($result->values()['permission'] ?? 2)) ?? CameraPermission::Denied);
+            $complete(self::permissionFrom($result, CameraPermission::Denied));
         });
+    }
+
+    /**
+     * The permission a module answered, or `$otherwise` when it failed: a
+     * failure carries the platform's message, not a wire map.
+     */
+    private static function permissionFrom(NativeModuleResult $result, CameraPermission $otherwise): CameraPermission
+    {
+        if (!$result->succeeded()) {
+            return $otherwise;
+        }
+
+        return CameraPermission::tryFrom((int) ($result->values()['permission'] ?? $otherwise->value)) ?? $otherwise;
     }
 
     /**
