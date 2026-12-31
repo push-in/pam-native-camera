@@ -19,6 +19,13 @@
   its views do, and the camera view already moved its target rotation there since 0.1.3. The
   source comment that said otherwise is corrected. No behaviour change.
 
+### Fixed
+
+- `permission()` and `requestPermission()` complete when the platform call fails. The PHP side
+  used to decode the failure message as a wire map, so the callback never ran and the app got a
+  "Wire payload is truncated." error instead. A failed query now completes with `NotDetermined`,
+  and a failed request with `Denied`, as when the platform answers without a value.
+
 ## 0.1.3 - 2026-12-10
 
 - Android: photos, videos and code scanning follow a rotation that happens while the camera is

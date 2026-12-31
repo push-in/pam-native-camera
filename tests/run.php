@@ -2,15 +2,20 @@
 
 declare(strict_types=1);
 
+use Pam\Native\Camera\Camera;
 use Pam\Native\Camera\CameraEventKind;
 use Pam\Native\Camera\CameraFacing;
 use Pam\Native\Camera\CameraMode;
 use Pam\Native\Camera\CameraView;
+use Pam\Native\Camera\CameraPermission;
 use Pam\Native\Camera\CodeType;
 use Pam\Native\Camera\FrameProcessor;
 use Pam\Native\Camera\Point;
 use Pam\Native\Camera\StabilizationMode;
 use Pam\Native\Camera\TorchMode;
+use Pam\Native\Internal\Runtime;
+use Pam\Native\Internal\Wire;
+use Pam\Native\ModuleResultStatus;
 
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -61,6 +66,38 @@ foreach ([
     } catch (InvalidArgumentException) {
     }
 }
+
+// A failed permission query or request completes once, with the fallback
+// permission, instead of decoding the platform's message as a wire map.
+// App::onError() (PAM Native 1.7+) sees what the callback throws; the render
+// after a dispatch fails here only because this script boots no app.
+$errors = [];
+if (method_exists(Pam\Native\App::class, 'onError')) {
+    Pam\Native\App::onError(static function (mixed $error) use (&$errors): void {
+        if (!$error instanceof LogicException || $error->getMessage() !== 'Pam Native has not been booted.') {
+            $errors[] = $error;
+        }
+    });
+}
+foreach ([
+    ['permission', CameraPermission::NotDetermined],
+    ['requestPermission', CameraPermission::Denied],
+] as [$method, $fallback]) {
+    $answers = [];
+    $request = (new Camera())->{$method}(static function (CameraPermission $permission) use (&$answers): void {
+        $answers[] = $permission;
+    });
+    Runtime::dispatchModuleResult($request, ModuleResultStatus::Failure->value, 'camera unavailable');
+    expect($answers === [$fallback], "A failed {$method}() must complete once with {$fallback->name}.");
+
+    $answers = [];
+    $request = (new Camera())->{$method}(static function (CameraPermission $permission) use (&$answers): void {
+        $answers[] = $permission;
+    });
+    Runtime::dispatchModuleResult($request, ModuleResultStatus::Success->value, Wire::map(['permission' => CameraPermission::Authorized->value]));
+    expect($answers === [CameraPermission::Authorized], "A successful {$method}() must complete with the answered permission.");
+}
+expect($errors === [], 'A failed permission call must not reach App::onError().');
 
 $manifest = json_decode((string) file_get_contents(dirname(__DIR__) . '/pam-native.plugin.json'), true, 32, JSON_THROW_ON_ERROR);
 expect($manifest['pamNative']['minimum'] === '0.8.0', 'Camera must require PAM Native 0.8.');
