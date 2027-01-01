@@ -113,7 +113,7 @@ class CameraRotationInstrumentedTest {
      * configuration (the size and orientation stay), so the activity gets no
      * onConfigurationChanged. Its window configuration does change (the display
      * rotation), and the views still get onConfigurationChanged for that
-     * (ViewRootImpl compares the whole configuration). push-in/pam-team#410.
+     * (ViewRootImpl compares the whole configuration).
      */
     @Test
     fun aPhotoTakenAfterAHalfTurnCarriesTheNewOrientation() {
