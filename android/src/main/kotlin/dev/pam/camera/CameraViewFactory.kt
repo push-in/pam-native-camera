@@ -160,7 +160,7 @@ private class CameraHost(
     // 180-degree turn changes only the window configuration: the Activity gets
     // no onConfigurationChanged, but its views do (ViewRootImpl compares the
     // whole configuration), so it moves the target here too
-    // (push-in/pam-team#410, CameraRotationInstrumentedTest).
+    // (CameraRotationInstrumentedTest).
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         followDisplay()
